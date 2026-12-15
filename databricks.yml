@@ -1,0 +1,56 @@
+# Databricks Asset Bundle for the Customer Churn Prediction project.
+#
+# A bundle is "infrastructure as code" for Databricks: it describes the
+# clusters, jobs and dashboards this project needs, and syncs the code
+# (notebooks + src/) into the workspace. Deploy with:
+#
+#   databricks bundle validate -t dev
+#   databricks bundle deploy   -t dev
+#
+# Data settings (catalog, schemas, table names, seeds, model params) live in
+# config/config.yaml, not here. This file only describes infrastructure.
+
+bundle:
+  name: customer_churn_prediction
+
+include:
+  - resources/*.yml
+
+sync:
+  # Your git-ignored config overrides (e.g. another catalog) still need to reach the workspace.
+  include:
+    - config/config.local.yaml
+
+variables:
+  spark_version:
+    description: Databricks Runtime for ML. ML runtimes ship with MLflow, XGBoost and scikit-learn preinstalled.
+    default: 17.3.x-cpu-ml-scala2.13
+  node_type_id:
+    description: >-
+      Smallest practical single-node instance (2 cores, 8 GB). Enough for the
+      7,043-row dataset and all three models; keeps cost to roughly $0.30/hour.
+    default: m5d.large
+  warehouse_id:
+    description: >-
+      ID of the SQL warehouse that runs the dashboard queries (SQL Warehouses → your warehouse →
+      Overview → ID). No default: set it once in .databricks/bundle/dev/variable-overrides.json
+      (git-ignored), or pass --var warehouse_id=<id>.
+  catalog:
+    description: >-
+      Unity Catalog catalog the dashboard reads from. Keep it equal to unity_catalog.catalog in
+      config/config.yaml (or your config/config.local.yaml).
+    default: workspace
+
+targets:
+  dev:
+    # Development mode prefixes resource names with "[dev <user>]",
+    # pauses job schedules, and deploys to a per-user folder.
+    mode: development
+    default: true
+    # The workspace comes from your Databricks CLI login, so no URL is stored in git:
+    #   databricks auth login --host https://<your-workspace>.cloud.databricks.com --profile <your-profile>
+    #   export DATABRICKS_CONFIG_PROFILE=<your-profile>     (or add -p <your-profile> to each command)
+    # To pin it here instead, uncomment and fill in:
+    # workspace:
+    #   host: https://<your-workspace>.cloud.databricks.com
+    #   profile: <your-profile>

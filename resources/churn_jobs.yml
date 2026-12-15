@@ -1,0 +1,122 @@
+# The notebooks chained into two Workflows jobs.
+#
+#   churn-training : 01 → 03 → check training data → (04 | 05 | 06 in parallel) → 07 → 08
+#   churn-inference: 09 → check predictions        (weekly schedule, deployed PAUSED)
+#
+# Compute: serverless jobs compute (no cluster block on any task). It is what the
+# notebooks were developed on, needs no cluster start-up you pay for, and
+# bills only while a task runs. performance_target STANDARD is the cheaper
+# serverless mode: tasks may wait a few minutes to start, which is fine for a
+# batch job. If your workspace rejects it on deploy, delete that line.
+#
+# Safety and cost:
+#   - max_concurrent_runs 1: a second click on "Run now" queues instead of
+#     training twice in parallel.
+#   - No retries: a failure emails you and stops; nothing re-runs by itself.
+#   - The two 10_data_quality tasks are gates: a failed critical check fails
+#     that task and every task after it is skipped.
+
+resources:
+  jobs:
+    churn_training:
+      name: churn-training
+      description: >-
+        Rebuild Bronze and Silver, check the training data, train the three models in
+        parallel, pick the champion on validation F2 and point the champion alias at it.
+      max_concurrent_runs: 1
+      timeout_seconds: 7200
+      performance_target: STANDARD
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      tags:
+        project: customer-churn-prediction
+        phase: training
+      tasks:
+        - task_key: ingest_bronze
+          notebook_task:
+            notebook_path: ../notebooks/01_data_ingestion.py
+
+        - task_key: prepare_silver
+          depends_on:
+            - task_key: ingest_bronze
+          notebook_task:
+            notebook_path: ../notebooks/03_data_preparation.py
+
+        # Gate: the models only train if the training data passes its checks.
+        - task_key: check_training_data
+          depends_on:
+            - task_key: prepare_silver
+          notebook_task:
+            notebook_path: ../notebooks/10_data_quality.py
+            base_parameters:
+              stage: training_data
+              job_run_id: "{{job.run_id}}"
+
+        # The three models only read Silver, so they run side by side.
+        - task_key: train_logistic_regression
+          depends_on:
+            - task_key: check_training_data
+          notebook_task:
+            notebook_path: ../notebooks/04_logistic_regression.py
+
+        - task_key: train_random_forest
+          depends_on:
+            - task_key: check_training_data
+          notebook_task:
+            notebook_path: ../notebooks/05_random_forest.py
+
+        - task_key: train_xgboost
+          depends_on:
+            - task_key: check_training_data
+          notebook_task:
+            notebook_path: ../notebooks/06_xgboost.py
+
+        # Waits for all three (default run_if: ALL_SUCCESS), so it always compares fresh runs.
+        - task_key: compare_models
+          depends_on:
+            - task_key: train_logistic_regression
+            - task_key: train_random_forest
+            - task_key: train_xgboost
+          notebook_task:
+            notebook_path: ../notebooks/07_model_comparison.py
+
+        - task_key: register_champion
+          depends_on:
+            - task_key: compare_models
+          notebook_task:
+            notebook_path: ../notebooks/08_model_registration.py
+
+    churn_inference:
+      name: churn-inference
+      description: >-
+        Score current customers with the champion model into gold.telco_churn_predictions,
+        then check the new rows.
+      max_concurrent_runs: 1
+      timeout_seconds: 3600
+      performance_target: STANDARD
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+      tags:
+        project: customer-churn-prediction
+        phase: inference
+      # Mondays 06:00 UTC. Deployed paused (development mode also pauses it):
+      # unpause in the job's UI only when you want it to run on its own.
+      schedule:
+        quartz_cron_expression: "0 0 6 ? * MON"
+        timezone_id: UTC
+        pause_status: PAUSED
+      tasks:
+        - task_key: batch_inference
+          notebook_task:
+            notebook_path: ../notebooks/09_batch_inference.py
+
+        - task_key: check_predictions
+          depends_on:
+            - task_key: batch_inference
+          notebook_task:
+            notebook_path: ../notebooks/10_data_quality.py
+            base_parameters:
+              stage: predictions
+              job_run_id: "{{job.run_id}}"

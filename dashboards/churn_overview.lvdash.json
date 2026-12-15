@@ -1,0 +1,1661 @@
+{
+  "datasets": [
+    {
+      "name": "kpis",
+      "displayName": "Latest scoring run: KPIs",
+      "query": "SELECT\n  count(*) AS customers_scored,\n  sum(predicted_churn) AS flagged_to_contact,\n  count_if(risk_band = 'High') AS high_risk,\n  count_if(risk_band = 'Medium') AS medium_risk,\n  count_if(risk_band = 'Low') AS low_risk\nFROM gold.telco_churn_predictions\nWHERE scoring_date = (SELECT max(scoring_date) FROM gold.telco_churn_predictions)"
+    },
+    {
+      "name": "historical_churn",
+      "displayName": "Historical churn rate",
+      "query": "SELECT round(100 * avg(churn), 1) AS churn_rate_pct\nFROM silver.telco_model_input"
+    },
+    {
+      "name": "churn_by_contract",
+      "displayName": "Churn rate by contract",
+      "query": "SELECT contract, count(*) AS customers, round(100 * avg(churn), 1) AS churn_rate_pct\nFROM silver.telco_model_input\nGROUP BY contract"
+    },
+    {
+      "name": "churn_by_tenure",
+      "displayName": "Churn rate by tenure group",
+      "query": "SELECT tenure_group, count(*) AS customers, round(100 * avg(churn), 1) AS churn_rate_pct\nFROM silver.telco_model_input\nGROUP BY tenure_group"
+    },
+    {
+      "name": "churn_by_payment",
+      "displayName": "Churn rate by payment method",
+      "query": "SELECT payment_method, count(*) AS customers, round(100 * avg(churn), 1) AS churn_rate_pct\nFROM silver.telco_model_input\nGROUP BY payment_method"
+    },
+    {
+      "name": "top_at_risk",
+      "displayName": "Top customers to contact",
+      "query": "SELECT\n  p.customer_id,\n  p.churn_probability,\n  p.risk_band,\n  c.contract,\n  c.tenure AS tenure_months,\n  c.monthly_charges,\n  c.internet_service,\n  c.payment_method,\n  p.scoring_date,\n  concat('v', p.model_version, ' ', p.model_type) AS model\nFROM gold.telco_churn_predictions p\nJOIN silver.telco_customers c USING (customer_id)\nWHERE p.scoring_date = (SELECT max(scoring_date) FROM gold.telco_churn_predictions)\nORDER BY p.churn_probability DESC\nLIMIT 25"
+    },
+    {
+      "name": "model_comparison",
+      "displayName": "Model comparison",
+      "query": "SELECT\n  model_type,\n  CASE WHEN is_champion THEN 'champion' ELSE '' END AS status,\n  decision_threshold,\n  round(val_pr_auc, 3) AS val_pr_auc,\n  round(val_recall, 3) AS val_recall,\n  round(val_precision, 3) AS val_precision,\n  round(val_f2, 3) AS val_f2,\n  round(test_f2, 3) AS test_f2,\n  val_cost,\n  compared_at\nFROM gold.telco_model_metrics\nORDER BY val_f2 DESC"
+    },
+    {
+      "name": "dq_latest",
+      "displayName": "Data quality: latest run per check stage",
+      "query": "SELECT\n  stage,\n  check_name,\n  CASE WHEN passed THEN 'PASS' WHEN severity = 'critical' THEN 'FAIL' ELSE 'WARN' END AS result,\n  severity,\n  expected,\n  observed,\n  checked_at,\n  job_run_id\nFROM gold.telco_dq_results\nQUALIFY checked_at = max(checked_at) OVER (PARTITION BY stage)\nORDER BY CASE stage WHEN 'training_data' THEN 1 ELSE 2 END, passed, check_name"
+    },
+    {
+      "name": "dq_summary",
+      "displayName": "Data quality: latest run totals",
+      "query": "SELECT\n  count(*) AS checks_run,\n  count_if(NOT passed AND severity = 'critical') AS critical_failures,\n  count_if(NOT passed AND severity <> 'critical') AS warnings\nFROM (\n  SELECT * FROM gold.telco_dq_results\n  QUALIFY checked_at = max(checked_at) OVER (PARTITION BY stage)\n)"
+    }
+  ],
+  "pages": [
+    {
+      "name": "churn_risk",
+      "displayName": "Churn risk",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_risk",
+            "textbox_spec": "# Customer churn risk\nLatest batch scoring run (`churn-inference` job, notebook 09). Scores rank customers by risk; the retention team works **High** first, then **Medium**."
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_scored",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`customers_scored`)",
+                      "name": "sum(customers_scored)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "Current customers scored",
+                  "fieldName": "sum(customers_scored)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Current customers scored"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_flagged",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`flagged_to_contact`)",
+                      "name": "sum(flagged_to_contact)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "Flagged to contact",
+                  "fieldName": "sum(flagged_to_contact)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Flagged to contact"
+              }
+            }
+          },
+          "position": {
+            "x": 1,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_high",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`high_risk`)",
+                      "name": "sum(high_risk)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "High risk (score ≥ 0.70)",
+                  "fieldName": "sum(high_risk)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "High risk (score ≥ 0.70)"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_medium",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`medium_risk`)",
+                      "name": "sum(medium_risk)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "Medium risk (0.40–0.70)",
+                  "fieldName": "sum(medium_risk)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Medium risk (0.40–0.70)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_low",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`low_risk`)",
+                      "name": "sum(low_risk)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "Low risk (< 0.40)",
+                  "fieldName": "sum(low_risk)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Low risk (< 0.40)"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_hist_churn",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "historical_churn",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`churn_rate_pct`)",
+                      "name": "sum(churn_rate_pct)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "Historical churn rate (%)",
+                  "fieldName": "sum(churn_rate_pct)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Historical churn rate (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "drivers_header",
+            "textbox_spec": "## Who churns?\nHistorical churn rate (%) across all customers in `silver.telco_model_input`: the strongest signals found in notebook 02."
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "bar_contract",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "churn_by_contract",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`contract`",
+                      "name": "contract"
+                    },
+                    {
+                      "expression": "SUM(`churn_rate_pct`)",
+                      "name": "sum(churn_rate_pct)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(churn_rate_pct)",
+                  "displayName": "Churn rate (%)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Churn rate (%)"
+                  }
+                },
+                "y": {
+                  "fieldName": "contract",
+                  "displayName": "contract",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "axis": {
+                    "title": ""
+                  }
+                },
+                "label": {
+                  "show": true
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "By contract"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 2,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "bar_tenure",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "churn_by_tenure",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`tenure_group`",
+                      "name": "tenure_group"
+                    },
+                    {
+                      "expression": "SUM(`churn_rate_pct`)",
+                      "name": "sum(churn_rate_pct)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(churn_rate_pct)",
+                  "displayName": "Churn rate (%)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Churn rate (%)"
+                  }
+                },
+                "y": {
+                  "fieldName": "tenure_group",
+                  "displayName": "tenure group",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "axis": {
+                    "title": ""
+                  }
+                },
+                "label": {
+                  "show": true
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "By tenure group"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 5,
+            "width": 2,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "bar_payment",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "churn_by_payment",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`payment_method`",
+                      "name": "payment_method"
+                    },
+                    {
+                      "expression": "SUM(`churn_rate_pct`)",
+                      "name": "sum(churn_rate_pct)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(churn_rate_pct)",
+                  "displayName": "Churn rate (%)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "axis": {
+                    "title": "Churn rate (%)"
+                  }
+                },
+                "y": {
+                  "fieldName": "payment_method",
+                  "displayName": "payment method",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "axis": {
+                    "title": ""
+                  }
+                },
+                "label": {
+                  "show": true
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "By payment method"
+              },
+              "mark": {
+                "colors": [
+                  "#f47230"
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 5,
+            "width": 2,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "table_top_risk",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_at_risk",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`customer_id`",
+                      "name": "customer_id"
+                    },
+                    {
+                      "expression": "`churn_probability`",
+                      "name": "churn_probability"
+                    },
+                    {
+                      "expression": "`risk_band`",
+                      "name": "risk_band"
+                    },
+                    {
+                      "expression": "`contract`",
+                      "name": "contract"
+                    },
+                    {
+                      "expression": "`tenure_months`",
+                      "name": "tenure_months"
+                    },
+                    {
+                      "expression": "`monthly_charges`",
+                      "name": "monthly_charges"
+                    },
+                    {
+                      "expression": "`internet_service`",
+                      "name": "internet_service"
+                    },
+                    {
+                      "expression": "`payment_method`",
+                      "name": "payment_method"
+                    },
+                    {
+                      "expression": "`scoring_date`",
+                      "name": "scoring_date"
+                    },
+                    {
+                      "expression": "`model`",
+                      "name": "model"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "encodings": {
+                "columns": [
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "customer_id",
+                    "fieldName": "customer_id",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100000,
+                    "preserveWhitespace": false,
+                    "title": "customer id",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "churn_probability",
+                    "fieldName": "churn_probability",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100001,
+                    "preserveWhitespace": false,
+                    "title": "churn probability",
+                    "type": "float",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "0.000"
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "risk_band",
+                    "fieldName": "risk_band",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100002,
+                    "preserveWhitespace": false,
+                    "title": "risk band",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "contract",
+                    "fieldName": "contract",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100003,
+                    "preserveWhitespace": false,
+                    "title": "contract",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "tenure_months",
+                    "fieldName": "tenure_months",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100004,
+                    "preserveWhitespace": false,
+                    "title": "tenure months",
+                    "type": "integer",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "0"
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "monthly_charges",
+                    "fieldName": "monthly_charges",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100005,
+                    "preserveWhitespace": false,
+                    "title": "monthly charges",
+                    "type": "float",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "$0.00"
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "internet_service",
+                    "fieldName": "internet_service",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100006,
+                    "preserveWhitespace": false,
+                    "title": "internet service",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "payment_method",
+                    "fieldName": "payment_method",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100007,
+                    "preserveWhitespace": false,
+                    "title": "payment method",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "scoring_date",
+                    "fieldName": "scoring_date",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100008,
+                    "preserveWhitespace": false,
+                    "title": "scoring date",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "model",
+                    "fieldName": "model",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100009,
+                    "preserveWhitespace": false,
+                    "title": "model",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Top 25 customers to contact first"
+              },
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 6,
+            "height": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "model_and_quality",
+      "displayName": "Model and data quality",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_quality",
+            "textbox_spec": "# Model and data quality\nModel comparison from the latest `churn-training` run (notebook 07; champion chosen on validation F2). Data quality checks for the ML steps from notebook 10: latest run of each stage."
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "table_models",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "model_comparison",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`model_type`",
+                      "name": "model_type"
+                    },
+                    {
+                      "expression": "`status`",
+                      "name": "status"
+                    },
+                    {
+                      "expression": "`decision_threshold`",
+                      "name": "decision_threshold"
+                    },
+                    {
+                      "expression": "`val_pr_auc`",
+                      "name": "val_pr_auc"
+                    },
+                    {
+                      "expression": "`val_recall`",
+                      "name": "val_recall"
+                    },
+                    {
+                      "expression": "`val_precision`",
+                      "name": "val_precision"
+                    },
+                    {
+                      "expression": "`val_f2`",
+                      "name": "val_f2"
+                    },
+                    {
+                      "expression": "`test_f2`",
+                      "name": "test_f2"
+                    },
+                    {
+                      "expression": "`val_cost`",
+                      "name": "val_cost"
+                    },
+                    {
+                      "expression": "`compared_at`",
+                      "name": "compared_at"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "encodings": {
+                "columns": [
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "model_type",
+                    "fieldName": "model_type",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100000,
+                    "preserveWhitespace": false,
+                    "title": "model type",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "status",
+                    "fieldName": "status",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100001,
+                    "preserveWhitespace": false,
+                    "title": "status",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "decision_threshold",
+                    "fieldName": "decision_threshold",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100002,
+                    "preserveWhitespace": false,
+                    "title": "decision threshold",
+                    "type": "float",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "0.00"
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "val_pr_auc",
+                    "fieldName": "val_pr_auc",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100003,
+                    "preserveWhitespace": false,
+                    "title": "val pr auc",
+                    "type": "float",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "0.000"
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "val_recall",
+                    "fieldName": "val_recall",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100004,
+                    "preserveWhitespace": false,
+                    "title": "val recall",
+                    "type": "float",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "0.000"
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "val_precision",
+                    "fieldName": "val_precision",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100005,
+                    "preserveWhitespace": false,
+                    "title": "val precision",
+                    "type": "float",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "0.000"
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "val_f2",
+                    "fieldName": "val_f2",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100006,
+                    "preserveWhitespace": false,
+                    "title": "val f2",
+                    "type": "float",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "0.000"
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "test_f2",
+                    "fieldName": "test_f2",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100007,
+                    "preserveWhitespace": false,
+                    "title": "test f2",
+                    "type": "float",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "0.000"
+                  },
+                  {
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "number",
+                    "displayName": "val_cost",
+                    "fieldName": "val_cost",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100008,
+                    "preserveWhitespace": false,
+                    "title": "val cost",
+                    "type": "integer",
+                    "useMonospaceFont": false,
+                    "visible": true,
+                    "numberFormat": "$0,0"
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "datetime",
+                    "displayName": "compared_at",
+                    "fieldName": "compared_at",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100009,
+                    "preserveWhitespace": false,
+                    "title": "compared at",
+                    "type": "datetime",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Models (validation metrics choose; test is reported once)"
+              },
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "dq_checks",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "dq_summary",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`checks_run`)",
+                      "name": "sum(checks_run)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "Checks in latest runs",
+                  "fieldName": "sum(checks_run)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Checks in latest runs"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "dq_failures",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "dq_summary",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`critical_failures`)",
+                      "name": "sum(critical_failures)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "Critical failures",
+                  "fieldName": "sum(critical_failures)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Critical failures"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 6,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "dq_warnings",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "dq_summary",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`warnings`)",
+                      "name": "sum(warnings)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "displayName": "Warnings",
+                  "fieldName": "sum(warnings)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Warnings"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 6,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "table_dq",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "dq_latest",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`stage`",
+                      "name": "stage"
+                    },
+                    {
+                      "expression": "`check_name`",
+                      "name": "check_name"
+                    },
+                    {
+                      "expression": "`result`",
+                      "name": "result"
+                    },
+                    {
+                      "expression": "`severity`",
+                      "name": "severity"
+                    },
+                    {
+                      "expression": "`expected`",
+                      "name": "expected"
+                    },
+                    {
+                      "expression": "`observed`",
+                      "name": "observed"
+                    },
+                    {
+                      "expression": "`checked_at`",
+                      "name": "checked_at"
+                    },
+                    {
+                      "expression": "`job_run_id`",
+                      "name": "job_run_id"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "encodings": {
+                "columns": [
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "stage",
+                    "fieldName": "stage",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100000,
+                    "preserveWhitespace": false,
+                    "title": "stage",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "check_name",
+                    "fieldName": "check_name",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100001,
+                    "preserveWhitespace": false,
+                    "title": "check name",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "result",
+                    "fieldName": "result",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100002,
+                    "preserveWhitespace": false,
+                    "title": "result",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "severity",
+                    "fieldName": "severity",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100003,
+                    "preserveWhitespace": false,
+                    "title": "severity",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "expected",
+                    "fieldName": "expected",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100004,
+                    "preserveWhitespace": false,
+                    "title": "expected",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "observed",
+                    "fieldName": "observed",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100005,
+                    "preserveWhitespace": false,
+                    "title": "observed",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "datetime",
+                    "displayName": "checked_at",
+                    "fieldName": "checked_at",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100006,
+                    "preserveWhitespace": false,
+                    "title": "checked at",
+                    "type": "datetime",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  },
+                  {
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "displayAs": "string",
+                    "displayName": "job_run_id",
+                    "fieldName": "job_run_id",
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "imageWidth": "",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "order": 100007,
+                    "preserveWhitespace": false,
+                    "title": "job run id",
+                    "type": "string",
+                    "useMonospaceFont": false,
+                    "visible": true
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Data quality checks (latest run of each stage)"
+              },
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 6,
+            "height": 9
+          }
+        }
+      ]
+    }
+  ]
+}

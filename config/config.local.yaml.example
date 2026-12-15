@@ -1,0 +1,4 @@
+# Copy to config/config.local.yaml (git-ignored) to use your own values without editing config.yaml.
+# Any key here overrides the same key in config.yaml; nested sections merge.
+unity_catalog:
+  catalog: my_catalog

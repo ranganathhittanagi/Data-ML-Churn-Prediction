@@ -1,0 +1,29 @@
+# Interactive development cluster: run the notebooks by hand while learning.
+#
+# Single node = one VM acting as both Spark driver and executor. That is the
+# right size for the 7,043-row Telco dataset; the same code scales out on a
+# multi-node cluster without changes because it is written in PySpark.
+#
+# Access mode is SINGLE_USER (a.k.a. "dedicated"), which Unity Catalog
+# requires for ML runtimes.
+#
+# Cost: deploying creates or edits this cluster but does not start a stopped
+# one. It starts when you attach a notebook and stops after 10 idle minutes
+# (the minimum Databricks allows). Stop it yourself when you finish a session.
+
+resources:
+  clusters:
+    churn_dev_cluster:
+      cluster_name: churn-ml-dev
+      spark_version: ${var.spark_version}
+      node_type_id: ${var.node_type_id}
+      num_workers: 0
+      data_security_mode: SINGLE_USER
+      single_user_name: ${workspace.current_user.userName}
+      autotermination_minutes: 10
+      spark_conf:
+        spark.databricks.cluster.profile: singleNode
+        spark.master: "local[*]"
+      custom_tags:
+        ResourceClass: SingleNode
+        project: customer-churn-prediction

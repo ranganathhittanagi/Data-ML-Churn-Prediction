@@ -1,0 +1,152 @@
+# Single source of truth for data locations and project settings.
+# Notebooks and src/churn read this file through churn.utils.config.load_config().
+# Sections for features, models and inference are added as each stage is built.
+
+project:
+  name: customer-churn-prediction
+  # One seed used everywhere (splits, model training) so every run is reproducible.
+  random_seed: 42
+  log_level: INFO
+
+unity_catalog:
+  # Databricks Free Edition and new workspaces have a catalog called `workspace`. To use another catalog without
+  # changing this file, put your own value in config/config.local.yaml (git-ignored, see config.local.yaml.example).
+  catalog: workspace
+  schemas:
+    bronze: bronze
+    silver: silver
+    gold: gold
+
+# Every table is prefixed with "telco_" because bronze.customers and
+# silver.customers already exist in this catalog from another project.
+tables:
+  bronze_customers:   {layer: bronze, name: telco_customers_raw}
+  silver_customers:   {layer: silver, name: telco_customers}
+  silver_model_input: {layer: silver, name: telco_model_input}
+  gold_model_metrics: {layer: gold,   name: telco_model_metrics}       # notebook 07
+  gold_predictions:   {layer: gold,   name: telco_churn_predictions}   # notebook 09
+  gold_dq_results:    {layer: gold,   name: telco_dq_results}          # notebook 10: one row per check per run
+
+source:
+  # IBM sample dataset, Apache-2.0 licensed. See data/README.md.
+  url: https://raw.githubusercontent.com/IBM/telco-customer-churn-on-icp4d/master/data/Telco-Customer-Churn.csv
+  file_name: Telco-Customer-Churn.csv
+  # Raw file lands in an existing Unity Catalog Volume, under its own folder.
+  volume:
+    schema: bronze
+    name: raw_data
+    subdir: telco_churn
+
+features:
+  # Tenure buckets, used in exploration (02) and built as a model feature in preparation (03).
+  # "max" is the inclusive upper bound in months; null means open-ended.
+  # Labels are zero-padded so they sort in tenure order.
+  tenure_groups:
+    - {label: "00-12 months", max: 12}
+    - {label: "13-24 months", max: 24}
+    - {label: "25-48 months", max: 48}
+    - {label: "49+ months",   max: null}
+
+  # Columns of silver.telco_model_input (snake_case Silver names).
+  # Written by notebook 03; read by the model notebooks (04-06) and inference (09).
+  id_column: customer_id        # identifies a customer; never a model input
+  label_column: churn           # 1 = churned, 0 = stayed
+  # Text columns. The model notebooks turn each into 0/1 indicator columns (one-hot encoding).
+  categorical:
+    - gender
+    - partner
+    - dependents
+    - phone_service
+    - multiple_lines
+    - internet_service
+    - online_security
+    - online_backup
+    - device_protection
+    - tech_support
+    - streaming_tv
+    - streaming_movies
+    - contract
+    - paperless_billing
+    - payment_method
+    - tenure_group              # engineered in notebook 03
+  # Numbers, used as they are (Logistic Regression also scales them).
+  numeric:
+    - senior_citizen            # already 0/1
+    - tenure
+    - monthly_charges
+    - total_charges
+    - num_addon_services        # engineered in notebook 03
+
+# Fixed train / validation / test split, stratified by the label (see churn.features.split).
+split:
+  column: split
+  fractions: {train: 0.70, validation: 0.15, test: 0.15}
+
+# Checks in notebook 10 that protect the ML steps. A failed "critical" check fails the job task,
+# so the steps after it do not run; a "warning" is saved and the job continues.
+data_quality:
+  # Before training, on silver.telco_model_input.
+  training_data:
+    min_train_rows: 1000
+    split_share_tolerance: 0.02       # each split within 2 points of split.fractions (70/15/15)
+    churn_rate_range: [0.15, 0.40]    # warning: notebook 02 found 26.5%; far outside means the data changed
+  # After scoring, on the latest day of gold.telco_churn_predictions. Needs no settings:
+  # the expected row count comes from inference.customer_filter, the bands from inference.risk_bands.
+
+# MLflow experiment, created on first use under /Users/<you>/ in the workspace.
+mlflow:
+  experiment_name: customer-churn-prediction
+  # Temporary model files on serverless / standard compute (Spark Connect). Harmless on a dedicated cluster.
+  # A folder inside the raw-data Volume under `source.volume`: /Volumes/<catalog>/bronze/raw_data/_sparkml_tmp
+  spark_ml_tmp_subdir: _sparkml_tmp
+
+# Shared by all three model notebooks (04-06).
+training:
+  cv_folds: 3
+  cv_metric: areaUnderPR      # area under the precision-recall curve: honest under class imbalance
+  cv_parallelism: 2           # fits run side by side; 2 = cores on the m5d.large driver
+  threshold_beta: 2           # pick the threshold that maximizes F2 on validation (recall counts double)
+
+models:
+  logistic_regression:
+    max_iter: 100
+    # 3 x 3 = 9 settings x 3 folds = 27 fits. No 0 for reg_param: see notebook 04, Step 3.
+    grid:
+      reg_param: [0.001, 0.01, 0.1]        # penalty strength
+      elastic_net_param: [0.0, 0.5, 1.0]   # 0 = L2 (ridge), 1 = L1 (lasso), between = mix
+
+  random_forest:
+    # 2 x 2 = 4 settings x 3 folds = 12 fits.
+    grid:
+      num_trees: [100, 200]     # more trees = steadier votes, slower training
+      max_depth: [5, 10]        # deeper trees = more detail, more risk of memorizing noise
+
+  xgboost:
+    # Fixed settings: each tree sees 80% of rows and 80% of columns (randomness that fights overfitting).
+    fixed: {subsample: 0.8, colsample_bytree: 0.8}
+    # 2 x 2 x 2 = 8 settings x 3 folds = 24 fits (each takes about a second).
+    grid:
+      max_depth: [3, 5]             # boosting uses shallow trees: each one only fixes part of the error
+      learning_rate: [0.05, 0.1]    # how much each new tree is allowed to correct
+      n_estimators: [200, 400]      # how many trees are added in sequence
+
+# Notebook 07: illustrative business costs to compare models in money terms. Replace with real figures.
+business:
+  missed_churner_cost: 500      # revenue lost when a churner is not contacted
+  retention_offer_cost: 50      # cost of one retention offer (sent to every flagged customer)
+
+# Notebook 08: Unity Catalog model registry.
+registry:
+  layer: gold
+  model_name: telco_churn_model   # -> <catalog>.gold.telco_churn_model
+  alias: champion                 # movable pointer to the version that inference uses
+
+# Notebook 09: batch scoring.
+inference:
+  # Score customers who are still with us: churned customers have already left.
+  customer_filter: "churn = 0"
+  # Highest band first. Scores, not true probabilities (class weights inflate them; see notebook 04).
+  risk_bands:
+    - {label: High,   min: 0.70}
+    - {label: Medium, min: 0.40}
+    - {label: Low,    min: 0.0}

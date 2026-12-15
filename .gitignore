@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.ruff_cache/
+
+# Databricks bundle state, including your local variable-overrides.json
+.databricks/
+
+# Your own config values (see config/config.local.yaml.example)
+config/config.local.yaml
+
+# Raw data never goes in git; it lives in a Unity Catalog Volume.
+data/*.csv
+
+# OS / editor
+.DS_Store
+.vscode/

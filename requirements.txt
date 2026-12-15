@@ -1,0 +1,10 @@
+# Local development only: editor autocomplete, linting and syntax checks.
+# The Databricks cluster (Runtime 17.3 LTS ML) already provides these at runtime,
+# so nothing here is installed on the cluster.
+#
+# Versions track Databricks Runtime 17.3 LTS ML (Spark 4.0, Python 3.12).
+pyspark==4.0.*
+mlflow-skinny>=3.0,<4
+xgboost>=2.1,<4
+pyyaml>=6.0
+ruff>=0.6

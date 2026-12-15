@@ -1,0 +1,23 @@
+# AI/BI dashboard on top of the Gold and Silver tables.
+#
+# Page 1 "Churn risk": KPIs and risk bands from the latest scoring run, churn
+# drivers, and the top 25 customers to contact.
+# Page 2 "Model and data quality": model comparison and the latest data quality
+# checks for the ML steps (notebook 10).
+#
+# Cost: deploying creates and publishes the dashboard but runs no query. Queries
+# run on the "Small Serverless" warehouse (2X-Small) only while someone views it;
+# the warehouse stops itself after 5 idle minutes.
+#
+# To change the layout, edit in the UI, then pull the change back into
+# dashboards/churn_overview.lvdash.json with:
+#   databricks bundle generate dashboard --resource churn_overview -t dev --force
+
+resources:
+  dashboards:
+    churn_overview:
+      display_name: Customer churn overview
+      file_path: ../dashboards/churn_overview.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      # Queries name tables as schema.table (e.g. gold.telco_churn_predictions); this sets the catalog.
+      dataset_catalog: ${var.catalog}
