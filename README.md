@@ -8,7 +8,8 @@ The project doubles as a learning path. Each notebook explains the ML concept it
 
 ## Architecture
 
-<img width="1388" height="687" alt="image" src="https://github.com/user-attachments/assets/a0ebcab0-5da1-40cf-b867-faa6629607a5" />
+<img width="1388" height="687" alt="image" src="https://github.com/user-attachments/assets/05fa5cf8-551c-4343-b777-afe68c08171e" />
+
 
 
 | Layer | Table | Contents |
